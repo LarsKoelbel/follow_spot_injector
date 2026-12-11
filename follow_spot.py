@@ -13,6 +13,7 @@ defaults on first run).
 """
 
 import json
+import math
 import os
 import socket
 import struct
@@ -28,9 +29,9 @@ from ui.server import run_ui_server
 PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "profile.json")
 
 DEFAULT_PROFILE = {
-    "listen": {"ip": "0.0.0.0", "port": 6454},
+    "listen": {"ip": "127.0.0.1", "port": 6454},
     "receive_universe": 0,
-    "target": {"ip": "192.168.1.50", "port": 6454},
+    "target": {"ip": "192.168.1.50", "port": 6454, "source_ip": "auto"},
     "send_universe": 0,
     "channels": {
         "pan": {"address": 1, "bits": 16},
@@ -45,7 +46,8 @@ DEFAULT_PROFILE = {
         "tilt_speed": 3000,
         "invert_pan": False,
         "invert_tilt": False,
-        "return_speed": 1500
+        "return_speed": 300,
+        "return_gain": 3.0
     },
     "update_rate_hz": 40,
     "ui": {"port": 3011, "edit_code": "1234"}
@@ -149,14 +151,31 @@ def write_value(data, address, bits, value):
         data[idx] = (value >> shift) & 0xFF
 
 
-def _ease_toward_zero(offset, max_speed, dt):
-    """Move offset toward 0 by at most max_speed * dt (max_speed <= 0 snaps instantly)."""
-    if max_speed <= 0:
+def _ease_toward_zero(offset, min_speed, gain, dt):
+    """Move offset toward 0 at a speed of min_speed + gain * |offset| units/sec.
+
+    The gain part makes far-off resets fast and near ones gentle (exponential
+    decay, time constant 1/gain seconds); min_speed is a constant floor so the
+    tail still finishes. Both <= 0 snaps instantly.
+    """
+    if min_speed <= 0 and gain <= 0:
         return 0.0
-    step = max_speed * dt
-    if offset > 0:
-        return max(0.0, offset - step)
-    return min(0.0, offset + step)
+    distance = abs(offset)
+    if gain > 0:
+        # Exact solution of the decay over dt, so it stays stable at any update rate.
+        distance *= math.exp(-gain * dt)
+    distance -= max(0.0, min_speed) * dt
+    if distance < 0.5:  # below one DMX step - we're there
+        return 0.0
+    return distance if offset > 0 else -distance
+
+
+def reset_override(state, lock, reason):
+    """Drop the pan/tilt override so the output eases back to the console's current value."""
+    with lock:
+        state["pan_returning"] = state["offset_pan"] != 0.0
+        state["tilt_returning"] = state["offset_tilt"] != 0.0
+    log("Reset requested (%s) - easing back to console position" % reason)
 
 
 def receiver_loop(sock, state, lock, receive_universe, pan_cfg, tilt_cfg):
@@ -204,8 +223,8 @@ def receiver_loop(sock, state, lock, receive_universe, pan_cfg, tilt_cfg):
                 # doesn't matter whether that changed pan, tilt, or both: forget every
                 # override. An axis with no active override just follows the console
                 # directly (no lag); an axis that was actively overridden keeps the
-                # output where it currently is and eases back to zero at up to
-                # controller.return_speed, instead of snapping there instantly.
+                # output where it currently is and eases back to zero (faster the
+                # further away it is - see _ease_toward_zero), instead of snapping.
                 if pan_changed:
                     if state["offset_pan"] != 0.0:
                         output_before = state["last_pan_raw"] + state["offset_pan"]
@@ -242,6 +261,24 @@ def receiver_loop(sock, state, lock, receive_universe, pan_cfg, tilt_cfg):
             state["last_packet_time"] = time.time()
 
 
+def resolve_source_ip(source_ip, target_ip):
+    """Return the local IP to send from. "auto" picks the interface the OS routes target_ip through."""
+    if source_ip != "auto":
+        return source_ip
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect((target_ip, 6454))  # UDP connect sends nothing, just picks a route
+        ip = probe.getsockname()[0]
+    except OSError as e:
+        log("Could not find an interface that routes to %s: %s" % (target_ip, e))
+        sys.exit(1)
+    finally:
+        probe.close()
+    if ip.startswith("127."):
+        log("WARNING: target %s routes via loopback - set target.source_ip explicitly." % target_ip)
+    return ip
+
+
 def open_joystick(ctrl_cfg):
     pygame.init()
     pygame.joystick.init()
@@ -269,9 +306,31 @@ def main():
     pan_max = (1 << pan_cfg["bits"]) - 1
     tilt_max = (1 << tilt_cfg["bits"]) - 1
 
+    listen_ip = profile["listen"]["ip"]
+    listen_port = profile["listen"]["port"]
     recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    recv_sock.bind((profile["listen"]["ip"], profile["listen"]["port"]))
-    send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        recv_sock.bind((listen_ip, listen_port))
+    except OSError as e:
+        log("Could not bind listen socket to %s:%d: %s" % (listen_ip, listen_port, e))
+        sys.exit(1)
+    # Art-Net nodes expect packets to come from the Art-Net port, so we send from the
+    # same port we listen on. If the listen socket already covers the outgoing interface
+    # (same IP, or 0.0.0.0) we reuse it - a second bind to the same IP:port would fail.
+    # Otherwise (e.g. listening on 127.0.0.1) a separate socket is bound to the
+    # external interface; the two binds coexist because they are on different local IPs.
+    source_ip = resolve_source_ip(profile["target"]["source_ip"], profile["target"]["ip"])
+    source_port = listen_port
+    if listen_ip in (source_ip, "0.0.0.0", ""):
+        send_sock = recv_sock
+        log("Receiving and sending on one socket (%s:%d)" % (listen_ip or "0.0.0.0", listen_port))
+    else:
+        send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            send_sock.bind((source_ip, source_port))
+        except OSError as e:
+            log("Could not bind send socket to %s:%d: %s" % (source_ip, source_port, e))
+            sys.exit(1)
 
     joystick = open_joystick(ctrl)
 
@@ -306,6 +365,7 @@ def main():
         "port": profile["ui"]["port"],
         "log": log,
         "restart_event": restart_event,
+        "reset": lambda reason: reset_override(state, lock, reason),
     }
     ui_thread = threading.Thread(target=run_ui_server, args=(ui_context,), daemon=True)
     ui_thread.start()
@@ -313,8 +373,9 @@ def main():
 
     log("Listening for Art-Net on %s:%d (universe %d)" %
         (profile["listen"]["ip"], profile["listen"]["port"], profile["receive_universe"]))
-    log("Forwarding to %s:%d (universe %d)" %
-        (profile["target"]["ip"], profile["target"]["port"], profile["send_universe"]))
+    log("Forwarding to %s:%d (universe %d) from %s:%d" %
+        (profile["target"]["ip"], profile["target"]["port"], profile["send_universe"],
+         source_ip, source_port))
     log("Press Ctrl+C to stop.")
 
     period = 1.0 / profile["update_rate_hz"]
@@ -333,7 +394,9 @@ def main():
             dt = loop_start - last_time
             last_time = loop_start
 
-            pygame.event.pump()
+            for event in pygame.event.get():
+                if event.type == pygame.JOYBUTTONDOWN:
+                    reset_override(state, lock, "controller button %d" % event.button)
             pan_axis = joystick.get_axis(ctrl["pan_axis"])
             tilt_axis = joystick.get_axis(ctrl["tilt_axis"])
             if abs(pan_axis) < ctrl["deadzone"]:
@@ -360,13 +423,14 @@ def main():
                     pan_raw = state["last_pan_raw"]
                     tilt_raw = state["last_tilt_raw"]
                     return_speed = ctrl["return_speed"]
+                    return_gain = ctrl["return_gain"]
 
                     if pan_axis != 0.0:
                         # Operator input always wins - cancel any auto-return in progress.
                         state["pan_returning"] = False
                         state["offset_pan"] += pan_axis * ctrl["pan_speed"] * dt
                     elif state["pan_returning"]:
-                        state["offset_pan"] = _ease_toward_zero(state["offset_pan"], return_speed, dt)
+                        state["offset_pan"] = _ease_toward_zero(state["offset_pan"], return_speed, return_gain, dt)
                         if state["offset_pan"] == 0.0:
                             state["pan_returning"] = False
 
@@ -374,7 +438,7 @@ def main():
                         state["tilt_returning"] = False
                         state["offset_tilt"] += tilt_axis * ctrl["tilt_speed"] * dt
                     elif state["tilt_returning"]:
-                        state["offset_tilt"] = _ease_toward_zero(state["offset_tilt"], return_speed, dt)
+                        state["offset_tilt"] = _ease_toward_zero(state["offset_tilt"], return_speed, return_gain, dt)
                         if state["offset_tilt"] == 0.0:
                             state["tilt_returning"] = False
 

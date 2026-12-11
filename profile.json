@@ -5,17 +5,18 @@
     },
     "receive_universe": 0,
     "target": {
-        "ip": "127.0.0.1",
-        "port": 6455
+        "ip": "10.0.0.111",
+        "port": 6454,
+        "source_ip": "auto"
     },
     "send_universe": 0,
     "channels": {
         "pan": {
-            "address": 1,
+            "address": 11,
             "bits": 16
         },
         "tilt": {
-            "address": 3,
+            "address": 13,
             "bits": 16
         }
     },
@@ -24,11 +25,12 @@
         "pan_axis": 0,
         "tilt_axis": 1,
         "deadzone": 0.1,
-        "pan_speed": 3000,
+        "pan_speed": 2000,
         "tilt_speed": 3000,
         "invert_pan": false,
         "invert_tilt": false,
-        "return_speed": 7000
+        "return_speed": 1,
+        "return_gain": 3.0
     },
     "update_rate_hz": 40,
     "ui": {

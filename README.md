@@ -12,9 +12,11 @@ Behaviour:
   on top of the console's value.
 - The moment the console sends a *different* pan/tilt value (a programmed
   cue move, or the operator touching the fader), the override starts
-  easing back to zero at up to `return_speed` DMX units/second, so the
-  spot glides back onto the console's value instead of snapping there
-  instantly. Touching the stick again at any point cancels the ease and
+  easing back to zero at `return_speed + return_gain * distance` DMX
+  units/second, so the spot glides back onto the console's value instead
+  of snapping there: small corrections drift back almost invisibly, large
+  ones move quickly at first and slow down as they arrive. A reset (web UI
+  button or any controller button) uses the same ease. Touching the stick again at any point cancels the ease and
   hands control straight back to the operator. This is how the tool avoids
   interfering with playback or manual desk control - it only overrides a
   value that the console is currently holding static.
@@ -25,8 +27,9 @@ Behaviour:
 pip install -r requirements.txt
 ```
 
-Point your console at this machine's IP, port 6454, unicast, on the
-universe you want to intercept. Set `target.ip` in `profile.json` to the
+Point your console at 127.0.0.1, port 6454, unicast, on the
+universe you want to intercept (the injector only listens on loopback, so
+the console software must run on this machine). Set `target.ip` in `profile.json` to the
 moving head's IP.
 
 Run it:
@@ -64,9 +67,10 @@ separate server or network hop - just reads the injector's in-memory state.
 
 ```jsonc
 {
-  "listen": { "ip": "0.0.0.0", "port": 6454 },   // where this machine listens for the console
+  "listen": { "ip": "127.0.0.1", "port": 6454 }, // where this machine listens for the console (loopback only); also the source port packets are sent from
   "receive_universe": 0,                          // Art-Net universe (Net<<8 | Sub-Net/Universe) to accept from the console
-  "target": { "ip": "192.168.1.50", "port": 6454 },// the moving head's IP
+  "target": { "ip": "192.168.1.50", "port": 6454, // the moving head's IP
+              "source_ip": "auto" },               // external interface IP to send from; "auto" = the interface that routes to target.ip
   "send_universe": 0,                             // universe to forward to the moving head
   "channels": {
     "pan":  { "address": 1, "bits": 16 },          // 1-based DMX channel + bit depth
@@ -81,7 +85,8 @@ separate server or network hop - just reads the injector's in-memory state.
     "tilt_speed": 3000,
     "invert_pan": false,
     "invert_tilt": false,
-    "return_speed": 1500                            // max DMX units/second the override eases back at after a console change; 0 = snap instantly
+    "return_speed": 300,                            // constant part of the ease-back speed (DMX units/second)
+    "return_gain": 3.0                              // distance-proportional part (1/second); both 0 = snap instantly
   },
   "update_rate_hz": 40,                             // how often the controller is polled and a packet sent
   "ui": { "port": 3011, "edit_code": "1234" }        // web UI port and the 4-digit code required to save settings

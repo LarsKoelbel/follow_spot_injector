@@ -27,6 +27,7 @@
             <tr><td>Pan</td><td id="panRaw">-</td><td id="panOut">-</td><td id="panOffset">-</td></tr>
             <tr><td>Tilt</td><td id="tiltRaw">-</td><td id="tiltOut">-</td><td id="tiltOffset">-</td></tr>
         </table>
+        <button id="resetBtn" type="button" title="Drop the controller override and return to the console's position (any controller button does the same)">Reset to console position</button>
     </section>
 
     <section id="log-section">
@@ -51,6 +52,7 @@
                 <label>Receive universe <input id="receiveUniverse" type="number"></label>
                 <label>Target (fixture) IP <input id="targetIp" type="text"></label>
                 <label>Target port <input id="targetPort" type="number"></label>
+                <label>Send from IP (auto = route to target) <input id="sourceIp" type="text"></label>
                 <label>Send universe <input id="sendUniverse" type="number"></label>
                 <label>Pan channel <input id="panAddress" type="number" min="1"></label>
                 <label>Pan bits <input id="panBits" type="number" min="8" step="8"></label>
@@ -68,7 +70,8 @@
                 <label>Tilt speed <input id="tiltSpeed" type="number"></label>
                 <label>Invert pan <input id="invertPan" type="checkbox"></label>
                 <label>Invert tilt <input id="invertTilt" type="checkbox"></label>
-                <label title="Max DMX units/sec the override eases back to the console's value once it changes. 0 = snap instantly.">Return speed <input id="returnSpeed" type="number" min="0"></label>
+                <label title="Constant part of the ease-back speed (DMX units/sec). Sets how gently small resets finish. Return speed and return gain both 0 = snap instantly.">Return speed (min) <input id="returnSpeed" type="number" min="0"></label>
+                <label title="Distance-proportional part of the ease-back speed (1/sec): speed = return speed + gain x distance. Higher = far resets finish sooner.">Return gain <input id="returnGain" type="number" step="0.1" min="0"></label>
                 <label>Update rate (Hz) <input id="updateRate" type="number" min="1"></label>
             </fieldset>
 

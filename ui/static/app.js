@@ -59,6 +59,14 @@ async function pollLogs() {
     }
 }
 
+document.getElementById('resetBtn').addEventListener('click', async () => {
+    try {
+        await fetch('/api/reset', { method: 'POST' });
+    } catch (e) {
+        // ignore - status poll already reports connectivity problems
+    }
+});
+
 setInterval(pollStatus, 300);
 setInterval(pollLogs, 1000);
 pollStatus();
@@ -80,6 +88,7 @@ function fillForm(profile) {
     document.getElementById('receiveUniverse').value = profile.receive_universe;
     document.getElementById('targetIp').value = profile.target.ip;
     document.getElementById('targetPort').value = profile.target.port;
+    document.getElementById('sourceIp').value = profile.target.source_ip ?? 'auto';
     document.getElementById('sendUniverse').value = profile.send_universe;
     document.getElementById('panAddress').value = profile.channels.pan.address;
     document.getElementById('panBits').value = profile.channels.pan.bits;
@@ -94,6 +103,7 @@ function fillForm(profile) {
     document.getElementById('invertPan').checked = !!profile.controller.invert_pan;
     document.getElementById('invertTilt').checked = !!profile.controller.invert_tilt;
     document.getElementById('returnSpeed').value = profile.controller.return_speed;
+    document.getElementById('returnGain').value = profile.controller.return_gain;
     document.getElementById('updateRate').value = profile.update_rate_hz;
 }
 
@@ -127,6 +137,7 @@ settingsForm.addEventListener('submit', async (ev) => {
         target: {
             ip: document.getElementById('targetIp').value,
             port: parseInt(document.getElementById('targetPort').value, 10),
+            source_ip: document.getElementById('sourceIp').value.trim() || 'auto',
         },
         send_universe: parseInt(document.getElementById('sendUniverse').value, 10),
         channels: {
@@ -149,6 +160,7 @@ settingsForm.addEventListener('submit', async (ev) => {
             invert_pan: document.getElementById('invertPan').checked,
             invert_tilt: document.getElementById('invertTilt').checked,
             return_speed: parseFloat(document.getElementById('returnSpeed').value),
+            return_gain: parseFloat(document.getElementById('returnGain').value),
         },
         update_rate_hz: parseInt(document.getElementById('updateRate').value, 10),
     };

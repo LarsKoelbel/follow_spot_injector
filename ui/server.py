@@ -101,6 +101,12 @@ def create_app(ctx):
         ctx["log"]("Settings updated via web UI.")
         return jsonify({"ok": True, "note": "Saved. Restart follow_spot.py to apply the changes."})
 
+    @app.route("/api/reset", methods=["POST"])
+    def api_reset():
+        # Operator control, not a setting - no edit code required.
+        ctx["reset"]("web UI")
+        return jsonify({"ok": True})
+
     @app.route("/api/restart", methods=["POST"])
     def api_restart():
         body = request.get_json(force=True, silent=True) or {}
